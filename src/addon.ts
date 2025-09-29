@@ -47,6 +47,7 @@ interface AddonConfig {
     tvtapProxyEnabled?: boolean; // true = NO proxy (link diretto TvTap), false = usa proxy se disponibile
     vavooNoMfpEnabled?: boolean; // true = mostra stream Vavoo clean (🏠 / Vavoo🔓), false = nascondi
     cb01Enabled?: boolean; // abilita provider CB01 (Mixdrop only)
+    vixLocal?: boolean; // abilita visualizzazione stream diretto VixSrc (checkbox Local)
 }
 
 function debugLog(...args: any[]) {
@@ -482,9 +483,9 @@ function decodeStaticUrl(url: string): string {
 // ================= MANIFEST BASE (restored) =================
 const baseManifest: Manifest = {
     id: "org.stremio.vixcloud",
-    version: "7.5.23",
+    version: "7.11.23",
     name: "StreamViX | Elfhosted",
-    description: "StreamViX addon con Vixsrc, Guardaserie, Altadefinizione, AnimeUnity, AnimeSaturn, AnimeWorld, Eurostreaming, TV ed Eventi Live",
+    description: "StreamViX addon con VixSRC, Guardaserie, Altadefinizione, AnimeUnity, AnimeSaturn, AnimeWorld, Eurostreaming, TV ed Eventi Live",
     background: "https://raw.githubusercontent.com/qwertyuiop8899/StreamViX/refs/heads/main/public/backround.png",
     types: ["movie", "series", "tv", "anime"],
     idPrefixes: ["tt", "kitsu", "tv", "mal", "tmdb"],
@@ -824,9 +825,9 @@ function _loadStaticChannelsIfChanged(force = false) {
             try { initialEnv.DYNAMIC_FILE = getDynamicFilePath(); } catch {}
             const child = spawn(pythonBin, [scriptPath], { env: initialEnv });
             let out=''; let err='';
-            child.stdout.on('data', d=> out+=d.toString());
-            child.stderr.on('data', d=> err+=d.toString());
-            child.on('close', code => {
+            child.stdout.on('data', (d: any)=> out+=d.toString());
+            child.stderr.on('data', (d: any)=> err+=d.toString());
+            child.on('close', (code: any) => {
                 const ms = Date.now() - t0;
                 if (out.trim()) out.split(/\r?\n/).forEach(l=>console.log('[STREAMED][OUT][INIT]', l));
                 if (err.trim()) err.split(/\r?\n/).forEach(l=>console.warn('[STREAMED][ERR][INIT]', l));
@@ -878,9 +879,9 @@ function _loadStaticChannelsIfChanged(force = false) {
                 const t0 = Date.now();
                 const child = spawn(pythonBin, [scriptPath], { env: initialEnv });
                 let out=''; let err='';
-                child.stdout.on('data', d=> out+=d.toString());
-                child.stderr.on('data', d=> err+=d.toString());
-                child.on('close', code => {
+                child.stdout.on('data', (d: any)=> out+=d.toString());
+                child.stderr.on('data', (d: any)=> err+=d.toString());
+                child.on('close', (code: any) => {
                     const ms = Date.now() - t0;
                     if (out.trim()) out.split(/\r?\n/).forEach(l=>console.log('[RBTV][OUT][INIT]', l));
                     if (err.trim()) err.split(/\r?\n/).forEach(l=>console.warn('[RBTV][ERR][INIT]', l));
@@ -894,6 +895,62 @@ function _loadStaticChannelsIfChanged(force = false) {
         console.log('[RBTV][INIT] poll ogni', intervalMs, 'ms');
     } catch (e) {
         console.log('[RBTV][INIT][ERR]', (e as any)?.message || e);
+    }
+})();
+
+// === SPSO (SportsOnline) playlist enrichment ===
+(() => {
+    try {
+        let enableRaw = (process.env.SPSO_ENABLE || '').toString().toLowerCase();
+        if (!enableRaw) {
+            enableRaw = '1';
+            process.env.SPSO_ENABLE = '1';
+            console.log('[SPSO][INIT] abilitazione automatica');
+        }
+        if (!['1','true','on','yes'].includes(enableRaw)) return;
+        const pythonBin = process.env.PYTHON_BIN || 'python3';
+        const scriptPath = path.join(__dirname, '..', 'spso_streams.py');
+        if (!fs.existsSync(scriptPath)) { console.log('[SPSO][INIT] script non trovato', scriptPath); return; }
+        const intervalMs = Math.max(60000, parseInt(process.env.SPSO_POLL_INTERVAL_MS || '120000', 10));
+        function runOnce(tag: string) {
+            const env: any = { ...process.env };
+            try { env.DYNAMIC_FILE = getDynamicFilePath(); } catch {}
+            const t0 = Date.now();
+            const child = spawn(pythonBin, [scriptPath], { env });
+            let out=''; let err='';
+            child.stdout.on('data', d=> out+=d.toString());
+            child.stderr.on('data', d=> err+=d.toString());
+            child.on('close', code => {
+                const ms = Date.now() - t0;
+                if (out.trim()) out.split(/\r?\n/).forEach(l=>console.log('[SPSO][OUT]', l));
+                if (err.trim()) err.split(/\r?\n/).forEach(l=>console.warn('[SPSO][ERR]', l));
+                console.log(`[SPSO][RUN] done code=${code} ms=${ms}`);
+            });
+        }
+        setTimeout(()=> {
+            try {
+                const initialEnv: any = { ...process.env };
+                if (!initialEnv.SPSO_FORCE) initialEnv.SPSO_FORCE = '1';
+                try { initialEnv.DYNAMIC_FILE = getDynamicFilePath(); } catch {}
+                const t0 = Date.now();
+                const child = spawn(pythonBin, [scriptPath], { env: initialEnv });
+                let out=''; let err='';
+                child.stdout.on('data', d=> out+=d.toString());
+                child.stderr.on('data', d=> err+=d.toString());
+                child.on('close', code => {
+                    const ms = Date.now() - t0;
+                    if (out.trim()) out.split(/\r?\n/).forEach(l=>console.log('[SPSO][OUT][INIT]', l));
+                    if (err.trim()) err.split(/\r?\n/).forEach(l=>console.warn('[SPSO][ERR][INIT]', l));
+                    console.log(`[SPSO][RUN][INIT] done code=${code} ms=${ms}`);
+                });
+            } catch (e) {
+                console.log('[SPSO][INIT][FORCE][ERR]', (e as any)?.message || e);
+            }
+        }, 9000); // dopo RBTV per non sovrapporsi all'iniziale RBTV run
+        setInterval(()=> runOnce('loop'), intervalMs);
+        console.log('[SPSO][INIT] poll ogni', intervalMs, 'ms');
+    } catch (e) {
+        console.log('[SPSO][INIT][ERR]', (e as any)?.message || e);
     }
 })();
 
@@ -2143,8 +2200,9 @@ function createBuilder(initialConfig: AddonConfig = {}) {
                             let t = (e.title || 'Stream').trim();
                             if (!t) t = 'Stream';
                             t = t.replace(/^\s*\[(FAST|Player Esterno)\]\s*/i, '').trim();
-                            // Aggiungi prefisso [Player Esterno] salvo casi speciali (STREAMED / RB77 / PD / dTV)
-                            if (!/^\[(Strd|RB77|P🐽D|🌍dTV)/.test(t)) t = `[Player Esterno] ${t}`;
+                            // Aggiungi prefisso [Player Esterno] salvo casi speciali (Strd / RB77 / SPSO / PD / dTV)
+                            // Include SPSO e consente [Strd] senza spazio successivo
+                            if (!/^\[(Strd|RB77|SPSO|P🐽D|🌍dTV)\b/.test(t)) t = `[Player Esterno] ${t}`;
                             streams.push({ url: e.url, title: t });
                         }
                         debugLog(`[DynamicStreams][FAST] restituiti ${streams.length} stream diretti (senza extractor) con etichetta condizionale 'Player Esterno'`);
@@ -2214,7 +2272,7 @@ function createBuilder(initialConfig: AddonConfig = {}) {
                                 let t = (e.title || 'Stream').trim();
                                 if (!t) t = 'Stream';
                                 t = t.replace(/^\s*\[(FAST|Player Esterno)\]\s*/i, '').trim();
-                                if (!/^\[(Strd|RB77|P🐽D|🌍dTV)/.test(t)) t = `[Player Esterno] ${t}`;
+                                if (!/^\[(Strd|RB77|SPSO|P🐽D|🌍dTV)\b/.test(t)) t = `[Player Esterno] ${t}`;
                                 streams.push({ url: e.url, title: t });
                                 appended++;
                             }
@@ -2326,13 +2384,13 @@ function createBuilder(initialConfig: AddonConfig = {}) {
 
                             streams.push({
                                 url: proxyUrl,
-                                title: `[📽️FHD] ${channel.name} [ITA]`
+                                title: `[📽️] ${channel.name} [ITA]`
                             });
                             debugLog(`Aggiunto staticUrl2 Proxy (MFP): ${proxyUrl}`);
                         } else {
                             streams.push({
                                 url: decodedUrl,
-                                title: `[❌Proxy][📽️FHD] ${channel.name} [ITA]`
+                                title: `[❌Proxy][📽️] ${channel.name} [ITA]`
                             });
                             debugLog(`Aggiunto staticUrl2 Direct: ${decodedUrl}`);
                         }
@@ -2830,8 +2888,19 @@ function createBuilder(initialConfig: AddonConfig = {}) {
                             const finalConfig: ExtractorConfig = {
                                 tmdbApiKey: config.tmdbApiKey || process.env.TMDB_API_KEY || '40a9faa1f6741afb2c0c40238d85f8d0',
                                 mfpUrl: config.mediaFlowProxyUrl || process.env.MFP_URL,
-                                mfpPsw: config.mediaFlowProxyPassword || process.env.MFP_PSW
+                                mfpPsw: config.mediaFlowProxyPassword || process.env.MFP_PSW,
+                                vixLocal: !!config.vixLocal,
+                                vixDual: !!(config as any)?.vixDual,
+                                addonBase: (config as any)?.addonBase || ( () => {
+                                    try {
+                                        const proto = (process.env.EXTERNAL_PROTOCOL || 'https');
+                                        const host = (process.env.EXTERNAL_HOST || process.env.HOST || process.env.VERCEL_URL || '').replace(/\/$/,'');
+                                        if (host) return `${proto}://${host}`;
+                                        return '';
+                                    } catch { return ''; }
+                                })()
                             };
+                            console.log('[VixSrc][ParallelConfig]', { vixLocal: finalConfig.vixLocal, vixDual: finalConfig.vixDual, addonBase: finalConfig.addonBase });
                             const res: VixCloudStreamInfo[] | null = await getStreamContent(id, type, finalConfig);
                             if (!res) return { streams: [] };
                             const fmtBytes = (n: number): string => {
@@ -2979,7 +3048,17 @@ function createBuilder(initialConfig: AddonConfig = {}) {
                     const finalConfig: ExtractorConfig = {
                         tmdbApiKey: config.tmdbApiKey || process.env.TMDB_API_KEY || '40a9faa1f6741afb2c0c40238d85f8d0',
                         mfpUrl: config.mediaFlowProxyUrl || process.env.MFP_URL,
-                        mfpPsw: config.mediaFlowProxyPassword || process.env.MFP_PSW
+                        mfpPsw: config.mediaFlowProxyPassword || process.env.MFP_PSW,
+                        vixLocal: !!config.vixLocal,
+                        vixDual: !!(config as any)?.vixDual,
+                        addonBase: (config as any)?.addonBase || (()=>{
+                            try {
+                                const proto = (process.env.EXTERNAL_PROTOCOL || 'https');
+                                const host = (process.env.EXTERNAL_HOST || process.env.HOST || process.env.VERCEL_URL || '').replace(/\/$/,'');
+                                if (host) return `${proto}://${host}`;
+                                return '';
+                            } catch { return ''; }
+                        })()
                     };
 
                     const res: VixCloudStreamInfo[] | null = await getStreamContent(id, type, finalConfig);
@@ -2997,21 +3076,24 @@ function createBuilder(initialConfig: AddonConfig = {}) {
                             if (st.streamUrl == null) continue;
 
                             // Costruisci il title: mantieni il nome invariato, e SOLO per VixSrc aggiungi sotto la riga 💾 size
-                            let adjustedName = st.name || '';
-                            // Inserisci bullet prima di [ITA] se presente e non già preceduto da bullet
-                            adjustedName = adjustedName.replace(/\s*•\s*\[ITA\]$/i, ' • [ITA]');
-                            adjustedName = adjustedName.replace(/\s*\[ITA\]$/i, ' • [ITA]');
-                            let finalTitle = adjustedName;
+                            let adjustedVariant = st.name || '';
+                            adjustedVariant = adjustedVariant.replace(/\s*•\s*\[ITA\]$/i, ' • [ITA]');
+                            adjustedVariant = adjustedVariant.replace(/\s*\[ITA\]$/i, ' • [ITA]');
+                            let finalTitle = adjustedVariant;
                             if (typeof st.sizeBytes === 'number') {
                                 const sizeLabel = st.sizeBytes > 0 ? fmtBytes(st.sizeBytes) : '?';
-                                finalTitle = `${adjustedName}\n💾 ${sizeLabel}`;
+                                finalTitle = `${adjustedVariant}\n💾 ${sizeLabel}`;
                             }
 
-                            console.log(`Adding stream with title: "${finalTitle}"`);
+                            // Nome mostrato nella lista: includi prefisso provider per mantenere reorder, più variante distinta
+                            const providerPrefix = 'StreamViX Vx';
+                            const streamName = `${providerPrefix} | ${adjustedVariant}`.trim();
+
+                            console.log(`Adding VixSrc stream variant: name="${streamName}" title="${finalTitle}" url=${st.streamUrl.split('?')[0]}`);
 
                             allStreams.push({
                                 title: finalTitle,
-                                name: 'StreamViX Vx',
+                                name: streamName,
                                 url: st.streamUrl,
                                 behaviorHints: {
                                     notWebReady: true,
@@ -3023,6 +3105,19 @@ function createBuilder(initialConfig: AddonConfig = {}) {
                     }
                 }
 
+                // Reorder: ensure VixSrc (StreamViX Vx) streams always first
+                try {
+                    const vix: Stream[] = [];
+                    const others: Stream[] = [];
+                    for (const s of allStreams) {
+                        const n = (s as any)?.name || (s as any)?.title || '';
+                        if (typeof n === 'string' && /StreamViX\s+Vx/i.test(n)) vix.push(s); else others.push(s);
+                    }
+                    if (vix.length) {
+                        // mutate in place (allStreams is const reference)
+                        allStreams.splice(0, allStreams.length, ...vix, ...others);
+                    }
+                } catch(e) { /* silent */ }
                 console.log(`✅ Total streams returned: ${allStreams.length}`);
                 return { streams: allStreams };
             } catch (error) {
@@ -3088,7 +3183,25 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 
 // ✅ CORRETTO: Annotazioni di tipo esplicite per Express
 app.get('/', (_: Request, res: Response) => {
-    const manifest = loadCustomConfig();
+    const manifest: any = loadCustomConfig();
+    try {
+        // Resolve addon base exactly like extractor fallback chain
+        const envBase = process.env.ADDON_BASE_URL || process.env.STREAMVIX_ADDON_BASE || '';
+        const DEFAULT_ADDON_BASE = 'https://streamvix.hayd.uk';
+        let resolved = '';
+        if (manifest && typeof manifest === 'object' && manifest.addonBase) {
+            resolved = String(manifest.addonBase);
+        }
+        if (!resolved && envBase && envBase.startsWith('http')) {
+            resolved = envBase.replace(/\/$/, '');
+        }
+        if (!resolved) {
+            resolved = DEFAULT_ADDON_BASE; // final fallback (mirrors extractor.ts logic)
+        }
+        manifest.__resolvedAddonBase = resolved; // inject for landing page display only (not part of config serialization)
+    } catch (e) {
+        console.warn('[Landing] addonBase resolution failed:', (e as any)?.message || e);
+    }
     const landingHTML = landingTemplate(manifest);
     res.setHeader('Content-Type', 'text/html');
     res.send(landingHTML);
@@ -3146,6 +3259,126 @@ app.get(['/manifest.json', '/:config/manifest.json', '/cfg/:config/manifest.json
         res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
         res.json(fallback);
+    }
+});
+
+// Endpoint sintetico: genera mini-master con sola variante video massima e traccia AUDIO italiana
+app.get('/vixsynthetic', async (req: Request, res: Response) => {
+    try {
+        const src = typeof req.query.src === 'string' ? req.query.src : '';
+        if (!src) return res.status(400).send('#EXTM3U\n# Missing src');
+        const langPref = ((req.query.lang as string) || 'it').toLowerCase();
+        const multiFlag = (()=>{
+            const m = String(req.query.multi||'').toLowerCase();
+            if (['1','true','on','yes','all'].includes(m)) return true;
+            if (String(req.query.languages||'').toLowerCase()==='all') return true;
+            return false;
+        })();
+        if (multiFlag) console.log('[vixsynthetic] multi-language mode attivo');
+        const r = await fetch(src, { headers: { 'Accept': 'application/vnd.apple.mpegurl, application/x-mpegURL, */*' } as any });
+        if (!r.ok) return res.status(502).send('#EXTM3U\n# Upstream error');
+        const text = await r.text();
+        // Se non è master, restituisci com'è
+        if (!/#EXT-X-STREAM-INF:/i.test(text)) {
+            res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+            return res.send(text);
+        }
+        const lines = text.split(/\r?\n/);
+        interface Variant { url: string; height: number; bandwidth: number; info: string; };
+        const variants: Variant[] = [];
+        const media: { line: string; attrs: Record<string,string>; }[] = [];
+        const parseAttrs = (l: string): Record<string,string> => {
+            const out: Record<string,string> = {}; l.replace(/([A-Z0-9-]+)=(("[^"]+")|([^,]+))/g, (_m, k, v) => { const val = String(v).replace(/^"|"$/g,''); out[k]=val; return ''; }); return out;
+        };
+        for (let i=0;i<lines.length;i++) {
+            const l = lines[i];
+            if (l.startsWith('#EXT-X-MEDIA:')) {
+                media.push({ line: l, attrs: parseAttrs(l) });
+            }
+            if (l.startsWith('#EXT-X-STREAM-INF:')) {
+                const info = l;
+                const next = lines[i+1] || '';
+                if (!next || next.startsWith('#')) continue;
+                const attrs = parseAttrs(info);
+                let h = 0; let bw = 0;
+                if (attrs['RESOLUTION']) {
+                    const m = attrs['RESOLUTION'].match(/(\d+)x(\d+)/); if (m) h = parseInt(m[2],10)||0;
+                }
+                if (attrs['BANDWIDTH']) bw = parseInt(attrs['BANDWIDTH'],10)||0;
+                // Resolve relative
+                let vUrl = next.trim();
+                try { vUrl = new URL(vUrl, src).toString(); } catch {}
+                variants.push({ url: vUrl, height: h, bandwidth: bw, info });
+            }
+        }
+        if (!variants.length) {
+            res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+            return res.send(text);
+        }
+        variants.sort((a,b)=> (b.height - a.height) || (b.bandwidth - a.bandwidth));
+        const best = variants[0];
+        const header: string[] = ['#EXTM3U'];
+        const copyTags = ['#EXT-X-VERSION','#EXT-X-INDEPENDENT-SEGMENTS'];
+        for (const t of copyTags) { if (text.includes(t)) header.push(t); }
+
+        if (multiFlag) {
+            // In modalità multi includiamo tutte le righe #EXT-X-MEDIA (AUDIO e SUBTITLES) e manteniamo il GROUP-ID originale.
+            const audioGroupsEncountered: Set<string> = new Set();
+            const subtitleGroupsEncountered: Set<string> = new Set();
+            for (const m of media) {
+                const type = (m.attrs['TYPE']||'').toUpperCase();
+                if (type === 'AUDIO') {
+                    header.push(m.line);
+                    if (m.attrs['GROUP-ID']) audioGroupsEncountered.add(m.attrs['GROUP-ID']);
+                } else if (type === 'SUBTITLES') {
+                    header.push(m.line);
+                    if (m.attrs['GROUP-ID']) subtitleGroupsEncountered.add(m.attrs['GROUP-ID']);
+                }
+            }
+            // Forziamo la variante best ad usare il primo gruppo audio se presente
+            let streamInf = best.info;
+            if (audioGroupsEncountered.size) {
+                const firstAudio = [...audioGroupsEncountered][0];
+                if (/AUDIO="/.test(streamInf)) streamInf = streamInf.replace(/AUDIO="[^"]+"/, `AUDIO="${firstAudio}"`);
+                else streamInf = streamInf.replace('#EXT-X-STREAM-INF:', `#EXT-X-STREAM-INF:AUDIO="${firstAudio}",`);
+            }
+            header.push(streamInf);
+            header.push(best.url);
+        } else {
+            // Modalità singola (compatibile precedente): seleziona solo la traccia richiesta (langPref)
+            let chosenGroup: string | null = null;
+            let chosenMediaLine: string | null = null;
+            for (const m of media) {
+                const type = (m.attrs['TYPE']||'').toUpperCase();
+                if (type !== 'AUDIO') continue;
+                const lang = (m.attrs['LANGUAGE']||'').toLowerCase();
+                const name = (m.attrs['NAME']||'').toLowerCase();
+                if (lang === langPref || name.includes(langPref)) {
+                    chosenGroup = m.attrs['GROUP-ID'] || null;
+                    chosenMediaLine = m.line;
+                    break;
+                }
+            }
+            if (!chosenGroup && media.length) {
+                const firstAudio = media.find(m=> (m.attrs['TYPE']||'').toUpperCase()==='AUDIO');
+                if (firstAudio) { chosenGroup = firstAudio.attrs['GROUP-ID']||null; chosenMediaLine = firstAudio.line; }
+            }
+            if (chosenMediaLine && chosenGroup) header.push(chosenMediaLine);
+            let streamInf = best.info;
+            if (chosenGroup) {
+                if (/AUDIO="/.test(streamInf)) streamInf = streamInf.replace(/AUDIO="[^"]+"/, `AUDIO="${chosenGroup}"`);
+                else streamInf = streamInf.replace('#EXT-X-STREAM-INF:', `#EXT-X-STREAM-INF:AUDIO="${chosenGroup}",`);
+            }
+            header.push(streamInf);
+            header.push(best.url);
+        }
+        const mini = header.join('\n') + '\n';
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(mini);
+    } catch (e) {
+        console.error('[vixsynthetic] error:', (e as any)?.message || e);
+        res.status(500).send('#EXTM3U\n# internal error');
     }
 });
 
@@ -3458,6 +3691,45 @@ app.get('/rbtv/reload', async (req: Request, res: Response) => {
             });
         });
         // Ricarica dynamic in memoria se il file è stato modificato
+        try { invalidateDynamicChannels(); loadDynamicChannels(true); } catch {}
+        const took = Date.now() - started;
+        const clip = (s: string) => s && s.length > 1200 ? s.slice(-1200) : s;
+        return res.json({ ok: true, force, ms: took, stdout: clip(execResult.stdout), stderr: clip(execResult.stderr) });
+    } catch (e: any) {
+        return res.status(500).json({ ok: false, error: e?.message || String(e) });
+    }
+});
+// =============================================================
+
+// ================= SPSO FORCED RELOAD ENDPOINT =====================
+// GET /spso/reload?token=XYZ&force=1
+// Esegue spso_streams.py una volta (modalità force opzionale)
+app.get('/spso/reload', async (req: Request, res: Response) => {
+    try {
+        const requiredToken = process?.env?.SPSO_RELOAD_TOKEN;
+        const provided = (req.query.token as string) || '';
+        if (requiredToken && provided !== requiredToken) {
+            return res.status(403).json({ ok: false, error: 'Forbidden' });
+        }
+        const force = 'force' in req.query && String(req.query.force).toLowerCase() !== '0';
+        const scriptPath = path.join(__dirname, '..', 'spso_streams.py');
+        if (!fs.existsSync(scriptPath)) {
+            return res.status(404).json({ ok: false, error: 'spso_streams.py not found' });
+        }
+        const pythonBin = process.env.PYTHON_BIN || 'python3';
+        const env: any = { ...process.env };
+        try { env.DYNAMIC_FILE = getDynamicFilePath(); } catch {}
+        if (force) env.SPSO_FORCE = '1';
+        const started = Date.now();
+        const { execFile } = require('child_process');
+        const execResult = await new Promise<{ stdout: string; stderr: string; code: number }>(resolve => {
+            const child = execFile(pythonBin, [scriptPath, force ? '--force' : ''], { env }, (err: any, stdout: string, stderr: string) => {
+                resolve({ stdout, stderr, code: err && typeof err.code === 'number' ? err.code : 0 });
+            });
+            child.on('error', (e: any) => {
+                console.log('[SPSO][RELOAD][ERR]', e?.message || e);
+            });
+        });
         try { invalidateDynamicChannels(); loadDynamicChannels(true); } catch {}
         const took = Date.now() - started;
         const clip = (s: string) => s && s.length > 1200 ? s.slice(-1200) : s;
